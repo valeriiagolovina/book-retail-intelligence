@@ -474,3 +474,44 @@ def count_exchange_rates():
     connection.close()
 
     return result[0]
+
+
+# ---------------------------------------------------------
+# Блок 9. Чтение книг выбранной категории
+# ---------------------------------------------------------
+
+
+def get_bts_books_by_category(category):
+    """Возвращает BTS-книги одной категории для enrichment."""
+
+    initialize_database()
+
+    connection = duckdb.connect(str(database_path))
+
+    rows = connection.execute(
+        """
+        SELECT
+            bts_product_id,
+            title,
+            source_category
+        FROM clean_bts_books
+        WHERE LOWER(source_category) = LOWER(?)
+        ORDER BY title
+        """,
+        [category],
+    ).fetchall()
+
+    connection.close()
+
+    return [
+        {
+            "bts_product_id": bts_product_id,
+            "title": title,
+            "source_category": source_category,
+        }
+        for (
+            bts_product_id,
+            title,
+            source_category,
+        ) in rows
+    ]

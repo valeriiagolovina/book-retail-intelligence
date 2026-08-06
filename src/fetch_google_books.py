@@ -1,3 +1,4 @@
+import argparse
 import os
 from datetime import datetime, timezone
 
@@ -7,6 +8,7 @@ from dotenv import load_dotenv
 # Подключаем функции сохранения из database.py.
 from database import (
     count_google_candidates,
+    get_bts_books_by_category,
     save_google_candidates,
 )
 
@@ -245,52 +247,112 @@ def fetch_google_candidates(book_title, limit=3):
 
 
 # ---------------------------------------------------------
-# Блок 4. Получаем и сохраняем кандидатов
+# Блок 4. Проверка параметров запуска
 # ---------------------------------------------------------
 
 
-# Этот блок выполняется, только когда мы напрямую запускаем:
-#
-# python src/fetch_google_books.py
-#
-# Если функцию импортирует pipeline.py,
-# этот тестовый блок автоматически не запустится.
+def positive_integer(value):
+    """Разрешает использовать только целые числа больше нуля."""
 
-if __name__ == "__main__":
-    # Пока вручную указываем ID единственной книги BTS.
-    # Позже получим ID и название непосредственно из базы.
-    bts_product_id = "bts_a897fe39b1053632"
-    book_title = "A Light in the Attic"
+    try:
+        number = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "candidate-limit должен быть целым числом"
+        ) from error
 
-    # Получаем от Google три нормализованных варианта.
-    candidates = fetch_google_candidates(
-        book_title=book_title,
-        limit=3,
+    if number <= 0:
+        raise argparse.ArgumentTypeError(
+            "candidate-limit должен быть больше нуля"
+        )
+
+    return number
+
+
+# ---------------------------------------------------------
+# Блок 5. Пакетное enrichment выбранной категории
+# ---------------------------------------------------------
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=(
+            "Обогащение книг выбранной категории "
+            "через Google Books API"
+        )
     )
 
-    # Сохраняем свежий набор кандидатов в DuckDB.
-    #
-    # Старые кандидаты этой книги удаляются,
-    # после чего сохраняется новый набор.
-    save_google_candidates(
-        bts_product_id=bts_product_id,
-        candidates=candidates,
+    parser.add_argument(
+        "--category",
+        required=True,
+        help="Категория уже загруженных BTS-книг",
     )
 
-    # Проверяем сохранение.
-    print("Сохранено кандидатов:", len(candidates))
+    parser.add_argument(
+        "--candidate-limit",
+        type=positive_integer,
+        default=3,
+        help="Количество Google-кандидатов на одну книгу",
+    )
+
+    arguments = parser.parse_args()
+
+    bts_books = get_bts_books_by_category(
+        arguments.category
+    )
+
+    if not bts_books:
+        raise ValueError(
+            f"В базе нет BTS-книг категории "
+            f"'{arguments.category}'"
+        )
+
+    processed_books = 0
+    failed_books = 0
+    saved_candidates = 0
+
+    for bts_book in bts_books:
+        try:
+            candidates = fetch_google_candidates(
+                book_title=bts_book["title"],
+                limit=arguments.candidate_limit,
+            )
+
+            save_google_candidates(
+                bts_product_id=(
+                    bts_book["bts_product_id"]
+                ),
+                candidates=candidates,
+            )
+
+            processed_books += 1
+            saved_candidates += len(candidates)
+
+            print(
+                "Обогащена:",
+                bts_book["title"],
+                "— кандидатов:",
+                len(candidates),
+            )
+
+        except httpx.HTTPError as error:
+            failed_books += 1
+            print(
+                "Ошибка Google Books:",
+                bts_book["title"],
+                "—",
+                error,
+            )
+
+    print("Категория:", arguments.category)
+    print("Обработано книг:", processed_books)
+    print("Книг с ошибкой:", failed_books)
+    print("Сохранено кандидатов:", saved_candidates)
     print(
         "Всего кандидатов в базе:",
         count_google_candidates(),
     )
 
-    # Показываем краткую информацию.
-    # Полные данные уже находятся в базе.
-    for candidate in candidates:
-        print(
-            candidate["google_volume_id"],
-            "—",
-            candidate["google_title"],
-            "— язык:",
-            candidate["google_language"],
-        )
+
+if __name__ == "__main__":
+    main()
