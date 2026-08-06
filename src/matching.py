@@ -1,3 +1,4 @@
+import argparse
 import json
 import re
 
@@ -7,6 +8,8 @@ from rapidfuzz import fuzz
 from database import (
     count_book_matches,
     database_path,
+    get_book_match_status,
+    get_bts_books_by_category,
     save_book_match,
 )
 
@@ -314,13 +317,11 @@ def match_book(bts_book, candidates):
 
 
 # ---------------------------------------------------------
-# Блок 5. Запуск и сохранение решения
+# Блок 5. Расчёт и сохранение решения одной книги
 # ---------------------------------------------------------
 
 
-if __name__ == "__main__":
-    bts_product_id = "bts_a897fe39b1053632"
-
+def process_book(bts_product_id):
     bts_book, candidates = load_matching_data(
         bts_product_id
     )
@@ -373,46 +374,87 @@ if __name__ == "__main__":
         match_status=final_status,
     )
 
-    # Показываем результаты кандидатов.
-    print("Книга BTS:", bts_book["title"])
+    if best_candidate is None:
+        suggested_text = "нет"
+    else:
+        suggested_text = (
+            f'{best_candidate["google_volume_id"]} — '
+            f'{best_candidate["google_title"]}'
+        )
+
+    print("Книга:", bts_book["title"])
+    print("Кандидатов:", len(candidates))
+    print("Предложенный кандидат:", suggested_text)
+    print("Лучший score:", match_score)
+    print("Итоговый статус:", final_status)
     print()
 
-    for result in results:
-        print(
-            result["google_volume_id"],
-            "—",
-            result["google_title"],
+    return final_status
+
+
+# ---------------------------------------------------------
+# Блок 6. Пакетный matching выбранной категории
+# ---------------------------------------------------------
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=(
+            "Matching Google-кандидатов для книг "
+            "выбранной категории"
+        )
+    )
+
+    parser.add_argument(
+        "--category",
+        required=True,
+        help="Категория уже обогащённых BTS-книг",
+    )
+
+    arguments = parser.parse_args()
+
+    bts_books = get_bts_books_by_category(
+        arguments.category
+    )
+
+    if not bts_books:
+        raise ValueError(
+            f"В базе нет BTS-книг категории "
+            f"'{arguments.category}'"
         )
 
-        print(
-            "Статус кандидата:",
-            result["status"],
+    processed_count = 0
+    manual_skipped_count = 0
+
+    for bts_book in bts_books:
+        current_status = get_book_match_status(
+            bts_book["bts_product_id"]
         )
 
-        print(
-            "Сходство названия:",
-            result["title_similarity"],
-        )
+        # Не затираем решение, уже подтверждённое человеком.
+        if current_status == "matched_manual":
+            manual_skipped_count += 1
+            print(
+                "Пропущена (подтверждена вручную):",
+                bts_book["title"],
+            )
+            print()
+            continue
 
-        print(
-            "Баллы:",
-            result["match_score"],
-        )
+        process_book(bts_book["bts_product_id"])
+        processed_count += 1
 
-        print()
-
-    if best_candidate is None:
-        print("Предложенный кандидат: нет")
-    else:
-        print(
-            "Предложенный кандидат:",
-            best_candidate["google_volume_id"],
-            "—",
-            best_candidate["google_title"],
-        )
-
-    print("Итоговый статус:", final_status)
+    print("Категория:", arguments.category)
+    print("Рассчитано решений:", processed_count)
+    print(
+        "Сохранено ручных решений:",
+        manual_skipped_count,
+    )
     print(
         "Решений matching в базе:",
         count_book_matches(),
     )
+
+
+if __name__ == "__main__":
+    main()

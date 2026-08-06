@@ -515,3 +515,27 @@ def get_bts_books_by_category(category):
             source_category,
         ) in rows
     ]
+
+
+def get_book_match_status(bts_product_id):
+    """Возвращает текущий matching-статус книги или None."""
+
+    initialize_database()
+
+    connection = duckdb.connect(str(database_path))
+
+    row = connection.execute(
+        """
+        SELECT match_status
+        FROM book_matches
+        WHERE bts_product_id = ?
+        """,
+        [bts_product_id],
+    ).fetchone()
+
+    connection.close()
+
+    if row is None:
+        return None
+
+    return row[0]
