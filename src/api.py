@@ -433,30 +433,3 @@ def get_book(
             "canonical_updated_at": canonical_updated_at,
         },
     }
-
-
-# ---------------------------------------------------------
-# Блок 7. Получение категорий
-# ---------------------------------------------------------
-
-
-@app.get(
-    "/api/categories",
-    response_model=list[str],
-    summary="Получить категории книг",
-)
-def get_categories():
-    connection = duckdb.connect(str(database_path))
-
-    rows = connection.execute(
-        """
-        SELECT DISTINCT category
-        FROM canonical_books
-        WHERE category IS NOT NULL
-        ORDER BY category
-        """
-    ).fetchall()
-
-    connection.close()
-
-    return [category for (category,) in rows]
