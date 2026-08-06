@@ -1,3 +1,4 @@
+import argparse
 import hashlib
 import re
 from datetime import datetime, timezone
@@ -11,7 +12,6 @@ from database import count_bts_books, save_bts_book
 
 
 CATALOGUE_URL = "https://books.toscrape.com/"
-BOOK_LIMIT = 5
 
 
 # ---------------------------------------------------------
@@ -67,12 +67,30 @@ def parse_integer(value):
 
 
 # ---------------------------------------------------------
-# Блок 2. Получение ссылок из каталога
+# Блок 2. Проверка параметров запуска
 # ---------------------------------------------------------
 
 
-def fetch_book_urls(limit):
-    """Возвращает первые ссылки на карточки книг."""
+def positive_integer(value):
+    """Разрешает использовать только целые числа больше нуля."""
+
+    try:
+        number = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "limit должен быть целым числом"
+        ) from error
+
+    if number <= 0:
+        raise argparse.ArgumentTypeError(
+            "limit должен быть больше нуля"
+        )
+
+    return number
+
+
+def find_category_url(category):
+    """Находит страницу категории по её названию."""
 
     response = httpx.get(
         CATALOGUE_URL,
@@ -82,24 +100,81 @@ def fetch_book_urls(limit):
 
     soup = BeautifulSoup(response.text, "html.parser")
 
-    book_urls = []
+    available_categories = []
 
-    for link in soup.select(".product_pod h3 a"):
+    for link in soup.select(
+        ".side_categories ul li ul li a"
+    ):
+        category_name = normalize_text(link.get_text())
         relative_url = link.get("href")
 
-        if relative_url:
-            book_urls.append(
-                urljoin(CATALOGUE_URL, relative_url)
-            )
+        available_categories.append(category_name)
 
-        if len(book_urls) == limit:
-            break
+        if (
+            relative_url
+            and category_name.casefold() == category.casefold()
+        ):
+            return urljoin(CATALOGUE_URL, relative_url)
+
+    available_text = ", ".join(available_categories)
+
+    raise ValueError(
+        f"Категория '{category}' не найдена. "
+        f"Доступные категории: {available_text}"
+    )
+
+
+# ---------------------------------------------------------
+# Блок 3. Получение ссылок выбранной категории
+# ---------------------------------------------------------
+
+
+def fetch_book_urls(category, limit):
+    """Возвращает первые N книг выбранной категории."""
+
+    current_page_url = find_category_url(category)
+
+    book_urls = []
+
+    while current_page_url and len(book_urls) < limit:
+        response = httpx.get(
+            current_page_url,
+            timeout=10,
+        )
+        response.raise_for_status()
+
+        soup = BeautifulSoup(response.text, "html.parser")
+
+        for link in soup.select(".product_pod h3 a"):
+            relative_url = link.get("href")
+
+            if relative_url:
+                book_url = urljoin(
+                    current_page_url,
+                    relative_url,
+                )
+
+                if book_url not in book_urls:
+                    book_urls.append(book_url)
+
+            if len(book_urls) == limit:
+                break
+
+        next_page = soup.select_one("li.next a")
+
+        if next_page is not None and next_page.get("href"):
+            current_page_url = urljoin(
+                current_page_url,
+                next_page.get("href"),
+            )
+        else:
+            current_page_url = None
 
     return book_urls
 
 
 # ---------------------------------------------------------
-# Блок 3. Получение и разбор одной карточки
+# Блок 4. Получение и разбор одной карточки
 # ---------------------------------------------------------
 
 
@@ -281,12 +356,37 @@ def fetch_bts_book(book_url):
 
 
 # ---------------------------------------------------------
-# Блок 4. Пакетный запуск
+# Блок 5. Пакетный запуск
 # ---------------------------------------------------------
 
 
 def main():
-    book_urls = fetch_book_urls(BOOK_LIMIT)
+    parser = argparse.ArgumentParser(
+        description=(
+            "Загрузка книг выбранной категории "
+            "Books to Scrape"
+        )
+    )
+
+    parser.add_argument(
+        "--category",
+        required=True,
+        help="Название категории, например Poetry",
+    )
+
+    parser.add_argument(
+        "--limit",
+        type=positive_integer,
+        default=20,
+        help="Количество книг, целое число больше нуля",
+    )
+
+    arguments = parser.parse_args()
+
+    book_urls = fetch_book_urls(
+        arguments.category,
+        arguments.limit,
+    )
 
     saved_count = 0
     rejected_count = 0
@@ -304,6 +404,7 @@ def main():
             print("Отклонена:", book_url, "—", error)
 
     print("Обработано ссылок:", len(book_urls))
+    print("Категория:", arguments.category)
     print("Успешно сохранено:", saved_count)
     print("Отклонено:", rejected_count)
     print("Всего книг в базе:", count_bts_books())
